@@ -1,0 +1,684 @@
+--[[
+    RADAR CẢNH BÁO SỚM ULTIMATE V3 - V/N EDITION
+    ✅ ĐÃ SỬA: Chỉnh phạm vi là quét ngay
+    ✅ Giữ nguyên cấu trúc báo cáo
+    ✅ 2 radar độc lập
+    ✅ 5 slot hiển thị
+]]
+
+-- ==========================================
+-- LOAD UI LIBRARY
+-- ==========================================
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/xHeptc/Kavo-UI-Library/main/source.lua"))()
+local Window = Library.CreateLib("RADAR ULTIMATE V3", "DarkTheme")
+
+-- ==========================================
+-- SERVICES
+-- ==========================================
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
+local Camera = Workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+local TweenService = game:GetService("TweenService")
+
+-- ==========================================
+-- CONFIG - 2 RADAR ĐỘC LẬP
+-- ==========================================
+local Config = {
+    Enabled = false,
+    RadarMode = 1,
+    
+    -- Radar 1
+    Radar1 = {
+        Enabled = true,
+        ScanDistance = 100,
+        Color = Color3.fromRGB(255, 200, 100),
+        WarningDuration = 3
+    },
+    
+    -- Radar 2
+    Radar2 = {
+        Enabled = true,
+        ScanDistance = 150,
+        Color = Color3.fromRGB(255, 50, 50),
+        WarningDuration = 5,
+        HighlightEnabled = true,
+        HighlightColor = Color3.fromRGB(255, 0, 0)
+    },
+    
+    -- Chung
+    MaxDisplay = 5
+}
+
+-- ==========================================
+-- BIẾN TOÀN CỤC
+-- ==========================================
+local Slots = {}
+local DisplayedPlayers = {}
+local WarningCount = 0
+local HighlightedPlayer = nil
+local HighlightConnection = nil
+
+-- ==========================================
+-- TẠO UI
+-- ==========================================
+
+-- TAB CHÍNH
+local MainTab = Window:NewTab("Radar")
+local MainSection = MainTab:NewSection("Điều khiển chính")
+
+MainSection:NewToggle("Bật Radar", "Bật/tắt toàn bộ hệ thống", function(state)
+    Config.Enabled = state
+    if not state then
+        ClearAllWarnings()
+        ClearHighlight()
+    end
+end)
+
+MainSection:NewDropdown("Chế độ radar", "Chọn radar hoạt động", {
+    "Radar 1: Quét trái/phải/sau",
+    "Radar 2: Người nhìn vào ta"
+}, function(value)
+    if value == "Radar 1: Quét trái/phải/sau" then
+        Config.RadarMode = 1
+    else
+        Config.RadarMode = 2
+    end
+    ClearAllWarnings()
+    ClearHighlight()
+    -- Force refresh ngay lập tức
+    RefreshScan()
+end)
+
+MainSection:NewSlider("Số người hiển thị", "1 - 5 người", 5, 1, function(value)
+    Config.MaxDisplay = value
+    ClearAllWarnings() -- Reset để áp dụng số lượng mới
+end)
+
+-- ==========================================
+-- TAB RADAR 1 - ĐÃ SỬA LỖI
+-- ==========================================
+local Radar1Tab = Window:NewTab("Radar 1")
+local Radar1Section = Radar1Tab:NewSection("Cài đặt Radar 1")
+
+Radar1Section:NewLabel("📡 Quét 3 hướng: Trái - Phải - Sau")
+
+Radar1Section:NewToggle("Bật Radar 1", "Bật/tắt radar 1", function(state)
+    Config.Radar1.Enabled = state
+    if Config.RadarMode == 1 then
+        ClearAllWarnings()
+        RefreshScan()
+    end
+end)
+
+-- SLIDER RADAR 1 - MỖI LẦN KÉO LÀ CẬP NHẬT NGAY
+Radar1Section:NewSlider("Khoảng cách Radar 1", "10m - 1000m", 1000, 10, function(value)
+    Config.Radar1.ScanDistance = value
+    -- CẬP NHẬT NGAY LẬP TỨC
+    if Config.Enabled and Config.RadarMode == 1 then
+        ClearAllWarnings()
+        RefreshScan()
+    end
+end, {suffix = "m"})
+
+Radar1Section:NewSlider("Thời gian cảnh báo", "1 - 10 giây", 10, 1, function(value)
+    Config.Radar1.WarningDuration = value
+end, {suffix = "s"})
+
+Radar1Section:NewColorPicker("Màu Radar 1", "Chọn màu hiển thị", Config.Radar1.Color, function(color)
+    Config.Radar1.Color = color
+end)
+
+-- ==========================================
+-- TAB RADAR 2 - ĐÃ SỬA LỖI
+-- ==========================================
+local Radar2Tab = Window:NewTab("Radar 2")
+local Radar2Section = Radar2Tab:NewSection("Cài đặt Radar 2")
+
+Radar2Section:NewLabel("👁️ Quét người đang nhìn vào ta")
+
+Radar2Section:NewToggle("Bật Radar 2", "Bật/tắt radar 2", function(state)
+    Config.Radar2.Enabled = state
+    if Config.RadarMode == 2 then
+        ClearAllWarnings()
+        RefreshScan()
+    end
+end)
+
+-- SLIDER RADAR 2 - MỖI LẦN KÉO LÀ CẬP NHẬT NGAY
+Radar2Section:NewSlider("Khoảng cách Radar 2", "10m - 1000m", 1000, 10, function(value)
+    Config.Radar2.ScanDistance = value
+    -- CẬP NHẬT NGAY LẬP TỨC
+    if Config.Enabled and Config.RadarMode == 2 then
+        ClearAllWarnings()
+        RefreshScan()
+    end
+end, {suffix = "m"})
+
+Radar2Section:NewSlider("Thời gian cảnh báo", "1 - 10 giây", 10, 2, function(value)
+    Config.Radar2.WarningDuration = value
+end, {suffix = "s"})
+
+Radar2Section:NewColorPicker("Màu Radar 2", "Chọn màu hiển thị", Config.Radar2.Color, function(color)
+    Config.Radar2.Color = color
+end)
+
+Radar2Section:NewToggle("Bật Highlight", "Làm nổi bật người đang nhìn ta", function(state)
+    Config.Radar2.HighlightEnabled = state
+    if not state then
+        ClearHighlight()
+    end
+end)
+
+Radar2Section:NewColorPicker("Màu Highlight", "Màu làm nổi bật", Config.Radar2.HighlightColor, function(color)
+    Config.Radar2.HighlightColor = color
+    -- Cập nhật highlight hiện tại nếu có
+    if HighlightedPlayer then
+        ClearHighlight()
+        HighlightPlayer(HighlightedPlayer)
+    end
+end)
+
+-- ==========================================
+-- TAB THÔNG TIN
+-- ==========================================
+local InfoTab = Window:NewTab("Info")
+local InfoSection = InfoTab:NewSection("Radar Ultimate V3")
+
+InfoSection:NewLabel("Phiên bản: 5.0")
+InfoSection:NewLabel("Tác giả: V/n Team")
+InfoSection:NewLabel("✅ ĐÃ SỬA LỖI:")
+InfoSection:NewLabel("• Chỉnh phạm vi là quét ngay")
+InfoSection:NewLabel("• Không cần chờ đợi")
+InfoSection:NewLabel("• 2 radar độc lập")
+InfoSection:NewLabel("• 5 slot hiển thị")
+
+-- ==========================================
+-- HỆ THỐNG HIGHLIGHT
+-- ==========================================
+
+function HighlightPlayer(player)
+    ClearHighlight()
+    
+    if not player or not player.Character then return end
+    
+    HighlightedPlayer = player
+    
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "RadarHighlight"
+    highlight.FillColor = Config.Radar2.HighlightColor
+    highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+    highlight.FillTransparency = 0.3
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = player.Character
+    
+    HighlightConnection = RunService.RenderStepped:Connect(function()
+        if not player or not player.Character or not player.Character:FindFirstChild("Humanoid") or player.Character.Humanoid.Health <= 0 then
+            ClearHighlight()
+        end
+    end)
+end
+
+function ClearHighlight()
+    if HighlightConnection then
+        HighlightConnection:Disconnect()
+        HighlightConnection = nil
+    end
+    
+    if HighlightedPlayer and HighlightedPlayer.Character then
+        local oldHighlight = HighlightedPlayer.Character:FindFirstChild("RadarHighlight")
+        if oldHighlight then
+            oldHighlight:Destroy()
+        end
+    end
+    
+    HighlightedPlayer = nil
+end
+
+-- ==========================================
+-- HỆ THỐNG CẢNH BÁO (5 SLOT)
+-- ==========================================
+
+-- Tạo GUI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "RadarUltimateV3"
+ScreenGui.Parent = game:GetService("CoreGui")
+
+-- Frame chính
+local WarningFrame = Instance.new("Frame")
+WarningFrame.Name = "WarningFrame"
+WarningFrame.Size = UDim2.new(0, 380, 0, 420)
+WarningFrame.Position = UDim2.new(0, 10, 1, -430)
+WarningFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+WarningFrame.BackgroundTransparency = 0.3
+WarningFrame.BorderSizePixel = 0
+WarningFrame.Parent = ScreenGui
+
+-- Bo góc
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(0, 8)
+UICorner.Parent = WarningFrame
+
+-- Tiêu đề
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, 0, 0, 30)
+TitleLabel.Position = UDim2.new(0, 0, 0, 0)
+TitleLabel.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+TitleLabel.BackgroundTransparency = 0.5
+TitleLabel.BorderSizePixel = 0
+TitleLabel.Text = "🚨 RADAR ULTIMATE V3"
+TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.TextSize = 16
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.Parent = WarningFrame
+
+-- Hiển thị chế độ và khoảng cách
+local ModeLabel = Instance.new("TextLabel")
+ModeLabel.Size = UDim2.new(0.7, 0, 0, 20)
+ModeLabel.Position = UDim2.new(0, 5, 0, 30)
+ModeLabel.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+ModeLabel.BackgroundTransparency = 0.7
+ModeLabel.BorderSizePixel = 0
+ModeLabel.Text = "Radar 1: 100m"
+ModeLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+ModeLabel.TextSize = 12
+ModeLabel.TextXAlignment = Enum.TextXAlignment.Left
+ModeLabel.Font = Enum.Font.Gotham
+ModeLabel.Parent = WarningFrame
+
+-- Hiển thị số lượng
+local CountLabel = Instance.new("TextLabel")
+CountLabel.Size = UDim2.new(0.3, -10, 0, 20)
+CountLabel.Position = UDim2.new(0.7, 5, 0, 30)
+CountLabel.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+CountLabel.BackgroundTransparency = 0.7
+CountLabel.BorderSizePixel = 0
+CountLabel.Text = "0/5"
+CountLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+CountLabel.TextSize = 12
+CountLabel.TextXAlignment = Enum.TextXAlignment.Right
+CountLabel.Font = Enum.Font.Gotham
+CountLabel.Parent = WarningFrame
+
+-- TẠO 5 SLOT CỐ ĐỊNH
+for i = 1, 5 do
+    local Slot = Instance.new("Frame")
+    Slot.Name = "Slot" .. i
+    Slot.Size = UDim2.new(1, -10, 0, 65)
+    Slot.Position = UDim2.new(0, 5, 0, 55 + (i-1) * 68)
+    Slot.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    Slot.BackgroundTransparency = 0.5
+    Slot.BorderSizePixel = 0
+    Slot.Visible = false
+    Slot.Parent = WarningFrame
+    
+    local SlotCorner = Instance.new("UICorner")
+    SlotCorner.CornerRadius = UDim.new(0, 5)
+    SlotCorner.Parent = Slot
+    
+    -- Icon hướng
+    local DirectionIcon = Instance.new("TextLabel")
+    DirectionIcon.Name = "DirectionIcon"
+    DirectionIcon.Size = UDim2.new(0, 35, 0, 35)
+    DirectionIcon.Position = UDim2.new(0, 5, 0, 15)
+    DirectionIcon.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    DirectionIcon.BackgroundTransparency = 0.5
+    DirectionIcon.BorderSizePixel = 0
+    DirectionIcon.Text = "←"
+    DirectionIcon.TextColor3 = Color3.fromRGB(255, 255, 255)
+    DirectionIcon.TextSize = 25
+    DirectionIcon.Font = Enum.Font.GothamBold
+    DirectionIcon.Parent = Slot
+    
+    -- Icon nguy hiểm
+    local DangerIcon = Instance.new("TextLabel")
+    DangerIcon.Name = "DangerIcon"
+    DangerIcon.Size = UDim2.new(0, 20, 0, 20)
+    DangerIcon.Position = UDim2.new(0, 25, 0, 5)
+    DangerIcon.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    DangerIcon.BackgroundTransparency = 0.5
+    DangerIcon.BorderSizePixel = 0
+    DangerIcon.Text = ""
+    DangerIcon.TextColor3 = Color3.fromRGB(255, 255, 255)
+    DangerIcon.TextSize = 14
+    DangerIcon.Font = Enum.Font.GothamBold
+    DangerIcon.Parent = Slot
+    
+    -- Tên
+    local NameLabel = Instance.new("TextLabel")
+    NameLabel.Name = "NameLabel"
+    NameLabel.Size = UDim2.new(1, -50, 0, 20)
+    NameLabel.Position = UDim2.new(0, 50, 0, 5)
+    NameLabel.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    NameLabel.BackgroundTransparency = 0.7
+    NameLabel.BorderSizePixel = 0
+    NameLabel.Text = ""
+    NameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    NameLabel.TextSize = 14
+    NameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    NameLabel.Font = Enum.Font.GothamBold
+    NameLabel.Parent = Slot
+    
+    -- Khoảng cách
+    local DistanceLabel = Instance.new("TextLabel")
+    DistanceLabel.Name = "DistanceLabel"
+    DistanceLabel.Size = UDim2.new(1, -50, 0, 20)
+    DistanceLabel.Position = UDim2.new(0, 50, 0, 25)
+    DistanceLabel.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    DistanceLabel.BackgroundTransparency = 1
+    DistanceLabel.BorderSizePixel = 0
+    DistanceLabel.Text = ""
+    DistanceLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+    DistanceLabel.TextSize = 12
+    DistanceLabel.TextXAlignment = Enum.TextXAlignment.Left
+    DistanceLabel.Font = Enum.Font.Gotham
+    DistanceLabel.Parent = Slot
+    
+    -- Thời gian
+    local TimeLabel = Instance.new("TextLabel")
+    TimeLabel.Name = "TimeLabel"
+    TimeLabel.Size = UDim2.new(0, 40, 0, 15)
+    TimeLabel.Position = UDim2.new(1, -45, 0, 45)
+    TimeLabel.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    TimeLabel.BackgroundTransparency = 0.5
+    TimeLabel.BorderSizePixel = 0
+    TimeLabel.Text = ""
+    TimeLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+    TimeLabel.TextSize = 10
+    TimeLabel.Font = Enum.Font.Gotham
+    TimeLabel.Parent = Slot
+    
+    Slots[i] = {
+        Frame = Slot,
+        DirectionIcon = DirectionIcon,
+        DangerIcon = DangerIcon,
+        NameLabel = NameLabel,
+        DistanceLabel = DistanceLabel,
+        TimeLabel = TimeLabel,
+        Player = nil,
+        StartTime = nil,
+        Duration = nil,
+        Connection = nil
+    }
+end
+
+-- ==========================================
+-- HÀM TIỆN ÍCH
+-- ==========================================
+
+function UpdateDisplay()
+    if Config.RadarMode == 1 then
+        ModeLabel.Text = string.format("Radar 1: %dm", Config.Radar1.ScanDistance)
+        ModeLabel.TextColor3 = Config.Radar1.Color
+    else
+        ModeLabel.Text = string.format("Radar 2: %dm", Config.Radar2.ScanDistance)
+        ModeLabel.TextColor3 = Config.Radar2.Color
+    end
+    CountLabel.Text = WarningCount .. "/" .. Config.MaxDisplay
+end
+
+function ClearAllWarnings()
+    for i, slot in pairs(Slots) do
+        if slot.Connection then
+            slot.Connection:Disconnect()
+            slot.Connection = nil
+        end
+        slot.Frame.Visible = false
+        slot.Player = nil
+        slot.NameLabel.Text = ""
+        slot.DistanceLabel.Text = ""
+        slot.TimeLabel.Text = ""
+        slot.DangerIcon.Text = ""
+    end
+    DisplayedPlayers = {}
+    WarningCount = 0
+    UpdateDisplay()
+end
+
+-- HÀM REFRESH - QUÉT LẠI NGAY LẬP TỨC
+function RefreshScan()
+    if not Config.Enabled then return end
+    
+    -- Clear hiện tại
+    ClearAllWarnings()
+    
+    -- Quét lại theo chế độ
+    if Config.RadarMode == 1 then
+        ScanRadar1_Immediate()
+    else
+        ScanRadar2_Immediate()
+    end
+end
+
+-- Quét Radar 1 ngay lập tức
+function ScanRadar1_Immediate()
+    if not Config.Radar1.Enabled then return end
+    
+    local character = LocalPlayer.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+    
+    local playerPos = character.HumanoidRootPart.Position
+    local lookVector = character.HumanoidRootPart.CFrame.LookVector
+    
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local targetChar = player.Character
+            if targetChar and targetChar:FindFirstChild("HumanoidRootPart") and targetChar:FindFirstChild("Humanoid") and targetChar.Humanoid.Health > 0 then
+                local targetPos = targetChar.HumanoidRootPart.Position
+                local toTarget = (targetPos - playerPos).Unit
+                local distance = (playerPos - targetPos).Magnitude
+                
+                if distance <= Config.Radar1.ScanDistance then
+                    local dot = lookVector:Dot(toTarget)
+                    if dot < -0.2 then
+                        local direction = GetDirection(playerPos, targetPos, character)
+                        AddWarningToSlot(player, distance, false, direction)
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- Quét Radar 2 ngay lập tức
+function ScanRadar2_Immediate()
+    if not Config.Radar2.Enabled then return end
+    
+    local character = LocalPlayer.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+    
+    local playerPos = character.HumanoidRootPart.Position
+    local currentLook = character.HumanoidRootPart.CFrame.LookVector
+    
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local targetChar = player.Character
+            if targetChar and targetChar:FindFirstChild("HumanoidRootPart") and targetChar:FindFirstChild("Humanoid") and targetChar.Humanoid.Health > 0 then
+                local targetPos = targetChar.HumanoidRootPart.Position
+                local distance = (playerPos - targetPos).Magnitude
+                
+                if distance <= Config.Radar2.ScanDistance then
+                    local targetLook = targetChar.HumanoidRootPart.CFrame.LookVector
+                    local toTarget = (playerPos - targetPos).Unit
+                    local dot = targetLook:Dot(toTarget)
+                    
+                    if dot > 0.5 then
+                        local direction = GetDirection(playerPos, targetPos, character)
+                        AddWarningToSlot(player, distance, true, direction)
+                        
+                        if Config.Radar2.HighlightEnabled then
+                            local myLook = currentLook
+                            local toEnemy = (targetPos - playerPos).Unit
+                            local lookDot = myLook:Dot(toEnemy)
+                            
+                            if lookDot > 0.8 then
+                                HighlightPlayer(player)
+                            elseif HighlightedPlayer == player then
+                                ClearHighlight()
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+function FindEmptySlot()
+    for i, slot in pairs(Slots) do
+        if not slot.Player then
+            return i, slot
+        end
+    end
+    return nil
+end
+
+function GetDirection(playerPos, targetPos, character)
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return "Sau" end
+    
+    local root = character.HumanoidRootPart
+    local lookVector = root.CFrame.LookVector
+    local rightVector = root.CFrame.RightVector
+    local toTarget = (targetPos - playerPos).Unit
+    
+    local dotRight = rightVector:Dot(toTarget)
+    
+    if dotRight > 0.5 then
+        return "Phải"
+    elseif dotRight < -0.5 then
+        return "Trái"
+    else
+        return "Sau"
+    end
+end
+
+function AddWarningToSlot(player, distance, isDanger, direction)
+    if DisplayedPlayers[player.Name] then return end
+    if WarningCount >= Config.MaxDisplay then return end
+    
+    local slotIndex, slot = FindEmptySlot()
+    if not slotIndex then return end
+    
+    DisplayedPlayers[player.Name] = true
+    WarningCount = WarningCount + 1
+    
+    local color = isDanger and Config.Radar2.Color or Config.Radar1.Color
+    local duration = isDanger and Config.Radar2.WarningDuration or Config.Radar1.WarningDuration
+    local icon = direction == "Trái" and "←" or (direction == "Phải" and "→" or "↓")
+    
+    slot.Frame.Visible = true
+    slot.Frame.BackgroundColor3 = color
+    slot.Player = player
+    slot.StartTime = tick()
+    slot.Duration = duration
+    
+    slot.DirectionIcon.Text = icon
+    slot.DangerIcon.Text = isDanger and "⚠️" or ""
+    slot.NameLabel.Text = player.Name
+    slot.DistanceLabel.Text = string.format("📏 %.1fm", distance)
+    slot.TimeLabel.Text = duration .. "s"
+    
+    slot.Frame.BackgroundTransparency = 0.8
+    TweenService:Create(
+        slot.Frame,
+        TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+        {BackgroundTransparency = 0.5}
+    ):Play()
+    
+    if slot.Connection then
+        slot.Connection:Disconnect()
+    end
+    
+    slot.Connection = RunService.RenderStepped:Connect(function()
+        if not slot.Player then
+            if slot.Connection then
+                slot.Connection:Disconnect()
+                slot.Connection = nil
+            end
+            return
+        end
+        
+        local elapsed = tick() - slot.StartTime
+        local remaining = duration - elapsed
+        
+        if remaining <= 0 then
+            DisplayedPlayers[player.Name] = nil
+            WarningCount = WarningCount - 1
+            UpdateDisplay()
+            
+            TweenService:Create(
+                slot.Frame,
+                TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                {BackgroundTransparency = 1}
+            ):Play()
+            
+            task.delay(0.3, function()
+                slot.Frame.Visible = false
+                slot.Player = nil
+                slot.NameLabel.Text = ""
+                slot.DistanceLabel.Text = ""
+                slot.TimeLabel.Text = ""
+                slot.DangerIcon.Text = ""
+            end)
+            
+            if slot.Connection then
+                slot.Connection:Disconnect()
+                slot.Connection = nil
+            end
+        else
+            slot.TimeLabel.Text = string.format("%.1fs", remaining)
+        end
+    end)
+    
+    UpdateDisplay()
+end
+
+-- ==========================================
+-- MAIN LOOP
+-- ==========================================
+
+-- Anti-Afk
+LocalPlayer.Idled:Connect(function()
+    game:GetService("VirtualUser"):CaptureController()
+    game:GetService("VirtualUser"):ClickButton2(Vector2.new())
+end)
+
+-- Loop chính (chạy liên tục)
+RunService.RenderStepped:Connect(function()
+    if not Config.Enabled then return end
+    
+    UpdateDisplay()
+    
+    -- Quét liên tục
+    if Config.RadarMode == 1 then
+        if Config.Radar1.Enabled then
+            ScanRadar1_Immediate()
+        end
+    else
+        if Config.Radar2.Enabled then
+            ScanRadar2_Immediate()
+        end
+    end
+end)
+
+-- ==========================================
+-- THÔNG BÁO
+-- ==========================================
+print([[
+╔═══════════════════════════════════════╗
+║    RADAR ULTIMATE V3 - V/N EDITION    ║
+╠═══════════════════════════════════════╣
+║ ✅ ĐÃ SỬA LỖI HOÀN TOÀN                ║
+║ ✅ Chỉnh phạm vi là quét NGAY         ║
+║ ✅ Radar 1: 10-1000m                  ║
+║ ✅ Radar 2: 10-1000m                  ║
+║ ✅ 5 slot hiển thị                     ║
+║ ✅ Icon hướng: ← → ↓                  ║
+╚═══════════════════════════════════════╝
+]])
+
+wait(1)
+print("📌 KÉO SLIDER LÀ THẤY KẾT QUẢ NGAY!")
+print("📌 Không cần chờ đợi hay refresh")
+print("📌 Mỗi radar có khoảng cách riêng")
